@@ -1,0 +1,1308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Memory Monitor</title>
+  <meta name="description" content="Memory Monitor — Save, preserve and revisit your memories securely." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Firebase SDKs (compat mode — works in plain HTML) -->
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+
+  <style>
+    /* ── Tokens ── */
+    :root {
+      --bg:        #0b0f1e;
+      --surface:   rgba(255,255,255,0.04);
+      --border:    rgba(255,255,255,0.09);
+      --border-hi: rgba(99,102,241,0.5);
+      --muted:     rgba(200,204,255,0.45);
+      --text:      #e8eaf6;
+      --accent:    #6366f1;
+      --accent2:   #8b5cf6;
+      --danger:    #f87171;
+      --success:   #4ade80;
+      --warn:      #fbbf24;
+      --radius:    14px;
+      --font:      'Inter', sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    body::before {
+      content: '';
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 65% 50% at 10% 10%, rgba(99,102,241,0.15) 0%, transparent 60%),
+        radial-gradient(ellipse 55% 45% at 90% 88%, rgba(139,92,246,0.12) 0%, transparent 60%);
+    }
+    .z1 { position: relative; z-index: 1; }
+    .hidden { display: none !important; }
+
+    /* ── Scrollbar ── */
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(99,102,241,0.25); border-radius: 10px; }
+
+    /* ── Shared form elements ── */
+    .field       { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field label { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.5px; text-transform: uppercase; }
+    .inp {
+      width: 100%;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-family: var(--font); font-size: 14.5px;
+      padding: 11px 14px;
+      outline: none;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .inp::placeholder { color: rgba(200,204,255,0.22); }
+    .inp:focus { border-color: var(--border-hi); background: rgba(99,102,241,0.06); }
+    .inp.error { border-color: rgba(248,113,113,0.6); }
+    select.inp { cursor: pointer; }
+    select.inp option { background: #1a1f36; }
+    textarea.inp { resize: vertical; min-height: 110px; line-height: 1.65; }
+
+    .err-txt { font-size: 11.5px; color: var(--danger); display: none; margin-top: 2px; }
+    .err-txt.show { display: block; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      padding: 12px 20px; border-radius: 10px; border: none;
+      font-family: var(--font); font-size: 14px; font-weight: 600;
+      cursor: pointer; transition: opacity 0.2s, transform 0.15s;
+      width: 100%;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; box-shadow: 0 4px 20px rgba(99,102,241,0.35); }
+    .btn-primary:hover:not(:disabled) { opacity: 0.88; }
+    .btn-ghost { background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
+    .btn-ghost:hover:not(:disabled) { background: rgba(255,255,255,0.08); color: var(--text); }
+    .btn-danger-soft { background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.25); color: var(--danger); }
+    .btn-danger-soft:hover { background: rgba(248,113,113,0.15); }
+    .btn-accent-soft { background: rgba(99,102,241,0.10); border: 1px solid rgba(99,102,241,0.3); color: #a5b4fc; }
+    .btn-accent-soft:hover { background: rgba(99,102,241,0.18); }
+
+    /* ── Logo ── */
+    .logo { display: flex; align-items: center; gap: 10px; }
+    .logo-icon {
+      width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      display: flex; align-items: center; justify-content: center; font-size: 18px;
+    }
+    .logo-name { font-size: 17px; font-weight: 700; color: #fff; }
+    .logo-sub  { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+
+    /* ─────────────────────────────────────────────────
+       SCREEN: SETUP (Firebase config)
+    ───────────────────────────────────────────────── */
+    #screen-setup {
+      min-height: 100vh;
+      display: flex; align-items: flex-start; justify-content: center;
+      padding: 40px 20px;
+      position: relative; z-index: 1;
+    }
+    .setup-box {
+      width: 100%; max-width: 520px;
+      background: rgba(255,255,255,0.045);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 36px 32px;
+      backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+      box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+    }
+    .setup-box .logo { margin-bottom: 26px; }
+    .setup-title { font-size: 22px; font-weight: 700; color: #fff; margin-bottom: 8px; }
+    .setup-sub   { font-size: 13.5px; color: var(--muted); line-height: 1.65; margin-bottom: 24px; }
+
+    .steps { display: flex; flex-direction: column; gap: 0; margin-bottom: 24px; }
+    .step {
+      display: flex; gap: 12px;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .step:last-child { border-bottom: none; }
+    .step-num {
+      width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700; color: #fff; margin-top: 1px;
+    }
+    .step-text { font-size: 13px; color: rgba(200,204,255,0.75); line-height: 1.6; }
+    .step-text strong { color: var(--text); font-weight: 600; }
+    .step-text code {
+      background: rgba(99,102,241,0.15); color: #a5b4fc;
+      padding: 1px 6px; border-radius: 4px; font-size: 12px; font-family: monospace;
+    }
+    .step-text a { color: #a5b4fc; text-decoration: none; }
+    .step-text a:hover { text-decoration: underline; }
+
+    .config-paste-label {
+      font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase;
+      letter-spacing: 0.5px; margin-bottom: 8px;
+    }
+    #config-textarea {
+      width: 100%; height: 160px;
+      background: rgba(0,0,0,0.25);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: #a5b4fc;
+      font-family: monospace; font-size: 12px; line-height: 1.6;
+      padding: 12px 14px; outline: none; resize: vertical;
+      transition: border-color 0.2s;
+    }
+    #config-textarea::placeholder { color: rgba(165,180,252,0.2); }
+    #config-textarea:focus { border-color: var(--border-hi); }
+    .setup-err { font-size: 12.5px; color: var(--danger); margin: 8px 0; min-height: 18px; }
+    .setup-btn { margin-top: 12px; }
+
+    /* ─────────────────────────────────────────────────
+       SCREEN: AUTH (Login / Signup)
+    ───────────────────────────────────────────────── */
+    #screen-auth {
+      min-height: 100vh;
+      display: flex; align-items: center; justify-content: center;
+      padding: 40px 20px;
+      position: relative; z-index: 1;
+    }
+    .auth-box {
+      width: 100%; max-width: 420px;
+      background: rgba(255,255,255,0.045);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 36px 32px;
+      backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+      box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+    }
+    .auth-box .logo { margin-bottom: 28px; }
+
+    .auth-tabs { display: flex; gap: 4px; margin-bottom: 24px; background: rgba(0,0,0,0.2); border-radius: 10px; padding: 4px; }
+    .auth-tab {
+      flex: 1; padding: 9px; border-radius: 7px; border: none;
+      background: transparent; color: var(--muted);
+      font-family: var(--font); font-size: 13.5px; font-weight: 600;
+      cursor: pointer; transition: background 0.2s, color 0.2s;
+    }
+    .auth-tab.active { background: rgba(99,102,241,0.25); color: #fff; }
+
+    .auth-form-pane { display: none; }
+    .auth-form-pane.active { display: block; }
+
+    .auth-divider { margin: 16px 0 4px; }
+
+    .forgot-link {
+      font-size: 12px; color: #a5b4fc; text-align: right; cursor: pointer;
+      display: block; margin-top: -8px; margin-bottom: 14px;
+    }
+    .forgot-link:hover { text-decoration: underline; }
+
+    .auth-bottom { margin-top: 16px; text-align: center; font-size: 12.5px; color: var(--muted); }
+    .auth-switch-btn { color: #a5b4fc; cursor: pointer; font-weight: 600; }
+    .auth-switch-btn:hover { text-decoration: underline; }
+
+    .reconfigure-link {
+      display: block; margin-top: 20px; text-align: center;
+      font-size: 11.5px; color: rgba(200,204,255,0.3); cursor: pointer;
+    }
+    .reconfigure-link:hover { color: var(--muted); }
+
+    /* password strength bar */
+    .strength-bar { display: flex; gap: 3px; margin-top: 6px; }
+    .strength-seg {
+      flex: 1; height: 3px; border-radius: 4px; background: rgba(255,255,255,0.08);
+      transition: background 0.3s;
+    }
+
+    /* ─────────────────────────────────────────────────
+       SCREEN: APP
+    ───────────────────────────────────────────────── */
+    #screen-app {
+      min-height: 100vh; display: flex; flex-direction: column;
+      position: relative; z-index: 1;
+    }
+
+    /* topbar */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 24px;
+      border-bottom: 1px solid rgba(255,255,255,0.07);
+      background: rgba(11,15,30,0.75); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+      position: sticky; top: 0; z-index: 50;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .user-pill {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 50px; padding: 5px 14px 5px 5px;
+      cursor: pointer; transition: background 0.2s;
+    }
+    .user-pill:hover { background: rgba(255,255,255,0.08); }
+    .user-pill-av {
+      width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700; color: #fff;
+    }
+    .user-pill-name { font-size: 13px; font-weight: 600; }
+    .btn-signout {
+      background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.2);
+      color: var(--danger); font-family: var(--font); font-size: 12px; font-weight: 600;
+      padding: 6px 14px; border-radius: 8px; cursor: pointer; transition: background 0.2s;
+    }
+    .btn-signout:hover { background: rgba(248,113,113,0.16); }
+
+    /* tab nav */
+    .tab-nav {
+      display: flex; border-bottom: 1px solid rgba(255,255,255,0.07);
+      background: rgba(11,15,30,0.5); padding: 0 24px;
+      overflow-x: auto; scrollbar-width: none;
+    }
+    .tab-nav::-webkit-scrollbar { display: none; }
+    .tab-btn {
+      display: flex; align-items: center; gap: 6px;
+      padding: 13px 16px; border: none; border-bottom: 2px solid transparent;
+      background: transparent; color: var(--muted);
+      font-family: var(--font); font-size: 13px; font-weight: 500;
+      cursor: pointer; white-space: nowrap;
+      transition: color 0.2s, border-color 0.2s;
+    }
+    .tab-btn:hover { color: rgba(200,204,255,0.8); }
+    .tab-btn.active { color: #fff; border-bottom-color: var(--accent); font-weight: 600; }
+    .tab-badge {
+      background: rgba(99,102,241,0.22); color: #a5b4fc;
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 20px;
+    }
+
+    /* tab content */
+    .tab-content { flex: 1; overflow-y: auto; padding: 28px 24px; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .pane-title { font-size: 22px; font-weight: 700; color: #fff; margin-bottom: 4px; }
+    .pane-sub   { font-size: 13.5px; color: var(--muted); margin-bottom: 22px; }
+
+    /* ── Add Memory pane ── */
+    .add-wrap { max-width: 580px; margin: 0 auto; }
+    .glass-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 24px;
+    }
+
+    .attach-row { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+    .attach-btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+      color: var(--muted); font-family: var(--font); font-size: 13px; font-weight: 500;
+      padding: 9px 16px; border-radius: 8px; cursor: pointer; transition: background 0.2s, color 0.2s;
+    }
+    .attach-btn:hover { background: rgba(99,102,241,0.10); border-color: rgba(99,102,241,0.35); color: #a5b4fc; }
+    .attach-note { font-size: 11.5px; color: rgba(200,204,255,0.28); }
+
+    .photo-preview { display: none; align-items: flex-start; gap: 10px; margin-bottom: 18px; }
+    .photo-preview.show { display: flex; }
+    .photo-preview img {
+      width: 96px; height: 72px; object-fit: cover;
+      border-radius: 8px; border: 1px solid var(--border);
+    }
+    .photo-rm {
+      background: rgba(248,113,113,0.1); border: 1px solid rgba(248,113,113,0.25);
+      color: var(--danger); font-size: 11px; font-weight: 600;
+      padding: 5px 10px; border-radius: 6px; cursor: pointer; margin-top: 3px;
+    }
+    .photo-rm:hover { background: rgba(248,113,113,0.2); }
+
+    .form-actions { display: flex; gap: 10px; margin-top: 6px; }
+    .form-actions .btn { flex: 1; }
+
+    /* ── Memories list pane ── */
+    .list-header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 20px; flex-wrap: wrap;
+    }
+    .search-wrap { position: relative; min-width: 200px; flex: 1; max-width: 320px; }
+    .search-wrap input {
+      width: 100%; background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+      border-radius: 9px; color: var(--text); font-family: var(--font); font-size: 13.5px;
+      padding: 9px 14px 9px 34px; outline: none; transition: border-color 0.2s;
+    }
+    .search-wrap input::placeholder { color: rgba(200,204,255,0.2); }
+    .search-wrap input:focus { border-color: var(--border-hi); }
+    .search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); font-size: 13px; pointer-events: none; color: rgba(200,204,255,0.28); }
+
+    /* Empty state */
+    .empty {
+      display: flex; flex-direction: column; align-items: center;
+      justify-content: center; min-height: 300px; gap: 12px; text-align: center;
+    }
+    .empty-ico   { font-size: 52px; opacity: 0.3; }
+    .empty-title { font-size: 17px; font-weight: 600; color: rgba(200,204,255,0.5); }
+    .empty-sub   { font-size: 13px; color: rgba(200,204,255,0.3); max-width: 280px; line-height: 1.6; }
+    .btn-sm {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 9px 20px; border-radius: 9px; border: none;
+      font-family: var(--font); font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .btn-sm-accent { background: rgba(99,102,241,0.15); border: 1px solid rgba(99,102,241,0.3); color: #a5b4fc; }
+    .btn-sm-accent:hover { background: rgba(99,102,241,0.25); }
+
+    /* Loading spinner */
+    .spin-wrap { display: flex; align-items: center; justify-content: center; padding: 60px 0; }
+    .spinner {
+      width: 36px; height: 36px; border-radius: 50%;
+      border: 3px solid rgba(99,102,241,0.15); border-top-color: var(--accent);
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Memory cards */
+    .mem-list { display: flex; flex-direction: column; gap: 12px; }
+    .mem-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px 20px;
+      transition: border-color 0.2s, background 0.2s;
+      animation: fadeUp 0.3s ease;
+    }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .mem-card:hover { border-color: rgba(99,102,241,0.28); background: rgba(99,102,241,0.03); }
+
+    .mem-top {
+      display: flex; align-items: flex-start; justify-content: space-between;
+      gap: 10px; margin-bottom: 10px;
+    }
+    .mem-dt { font-size: 11.5px; color: rgba(200,204,255,0.38); font-weight: 500; }
+    .mem-del {
+      background: none; border: none; color: rgba(248,113,113,0.35);
+      font-size: 14px; cursor: pointer; padding: 2px 5px; border-radius: 5px;
+      transition: color 0.2s, background 0.2s; flex-shrink: 0;
+    }
+    .mem-del:hover { color: var(--danger); background: rgba(248,113,113,0.08); }
+    .mem-text {
+      font-size: 14.5px; color: var(--text); line-height: 1.7;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .mem-photo {
+      display: block; max-width: 100%; max-height: 260px; object-fit: cover;
+      border-radius: 9px; margin-top: 12px; border: 1px solid var(--border);
+    }
+    .mem-ai {
+      margin-top: 12px; padding: 14px;
+      background: rgba(99,102,241,0.07); border: 1px solid rgba(99,102,241,0.18);
+      border-radius: 9px;
+    }
+    .mem-ai-label { font-size: 10px; font-weight: 700; color: #a5b4fc; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 7px; }
+    .mem-ai-text  { font-size: 13.5px; color: rgba(200,204,255,0.82); line-height: 1.72; white-space: pre-wrap; word-break: break-word; }
+
+    /* ── Profile pane ── */
+    .profile-wrap { max-width: 460px; margin: 0 auto; }
+    .profile-av-row { display: flex; align-items: center; gap: 16px; margin-bottom: 26px; }
+    .profile-av {
+      width: 60px; height: 60px; border-radius: 50%; flex-shrink: 0;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px; font-weight: 700; color: #fff;
+    }
+    .profile-name-big  { font-size: 20px; font-weight: 700; color: #fff; }
+    .profile-email-txt { font-size: 13px; color: var(--muted); margin-top: 3px; }
+    .info-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 14px; }
+    .info-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 13px 18px; border-bottom: 1px solid rgba(255,255,255,0.05);
+      gap: 12px;
+    }
+    .info-row:last-child { border-bottom: none; }
+    .info-lbl { font-size: 13px; color: var(--muted); }
+    .info-val { font-size: 13.5px; font-weight: 600; color: var(--text); text-align: right; }
+
+    /* ── AI Modal ── */
+    #ai-modal {
+      position: fixed; inset: 0; z-index: 300;
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.65); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .modal-box {
+      position: relative; z-index: 1;
+      background: rgba(16,20,40,0.97); border: 1px solid rgba(99,102,241,0.3);
+      border-radius: 18px; padding: 30px 28px; max-width: 400px; width: 100%;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    }
+    .modal-title { font-size: 17px; font-weight: 700; color: #fff; margin-bottom: 6px; }
+    .modal-sub   { font-size: 13px; color: var(--muted); line-height: 1.55; margin-bottom: 18px; }
+    .api-row { display: flex; gap: 8px; margin-bottom: 10px; }
+    .api-row .inp { flex: 1; }
+    .api-row .btn { width: auto; padding: 11px 16px; flex-shrink: 0; font-size: 13px; }
+    .modal-status { font-size: 12.5px; min-height: 18px; margin-bottom: 14px; }
+    .modal-status.ok  { color: var(--success); }
+    .modal-status.err { color: var(--danger); }
+    .modal-status.inf { color: var(--muted); }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed; bottom: 24px; left: 50%; z-index: 400;
+      transform: translateX(-50%) translateY(70px);
+      padding: 11px 22px; border-radius: 50px;
+      font-size: 13.5px; font-weight: 600; white-space: nowrap;
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      transition: transform 0.3s cubic-bezier(0.4,0,0.2,1), opacity 0.3s;
+      opacity: 0; pointer-events: none;
+    }
+    #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+    #toast.ok   { background: rgba(74,222,128,0.14); border: 1px solid rgba(74,222,128,0.3); color: var(--success); }
+    #toast.err  { background: rgba(248,113,113,0.12); border: 1px solid rgba(248,113,113,0.3); color: var(--danger); }
+
+    @media (max-width: 480px) {
+      .setup-box, .auth-box { padding: 26px 18px; }
+      .tab-content { padding: 20px 14px; }
+      .glass-card { padding: 18px 16px; }
+      .form-actions { flex-direction: column; }
+      .topbar { padding: 12px 14px; }
+    }
+  </style>
+</head>
+<body>
+
+
+<!-- ══════════════════════════════════════════════════════
+  SCREEN 2: Auth (Login / Signup)
+══════════════════════════════════════════════════════ -->
+<div id="screen-auth" class="hidden">
+  <div class="auth-box">
+    <div class="logo">
+      <div class="logo-icon">🧠</div>
+      <div>
+        <div class="logo-name">Memory Monitor</div>
+        <div class="logo-sub">Personal Memory Journal</div>
+      </div>
+    </div>
+
+    <div class="auth-tabs">
+      <button class="auth-tab active" id="auth-tab-login" onclick="switchAuthTab('login')">Login</button>
+      <button class="auth-tab"        id="auth-tab-signup" onclick="switchAuthTab('signup')">Create Account</button>
+    </div>
+
+    <!-- LOGIN -->
+    <div class="auth-form-pane active" id="auth-pane-login">
+      <div class="field">
+        <label for="login-email">Email</label>
+        <input type="email" id="login-email" class="inp" placeholder="you@example.com" autocomplete="email" />
+        <span class="err-txt" id="err-login-email"></span>
+      </div>
+      <div class="field">
+        <label for="login-pass">Password</label>
+        <input type="password" id="login-pass" class="inp" placeholder="Enter password" autocomplete="current-password" />
+        <span class="err-txt" id="err-login-pass"></span>
+      </div>
+      <span class="forgot-link" onclick="handleForgotPassword()">Forgot password?</span>
+      <div class="err-txt show" id="err-login-general" style="display:none; margin-bottom:10px;"></div>
+      <button class="btn btn-primary" id="btn-login" onclick="handleLogin()">🔐 Log In</button>
+      <div class="auth-bottom">Don't have an account? <span class="auth-switch-btn" onclick="switchAuthTab('signup')">Create one →</span></div>
+    </div>
+
+    <!-- SIGNUP -->
+    <div class="auth-form-pane" id="auth-pane-signup">
+      <div class="field">
+        <label for="su-name">Full Name</label>
+        <input type="text" id="su-name" class="inp" placeholder="e.g. Ramesh Trivedi" autocomplete="name" maxlength="60" />
+        <span class="err-txt" id="err-su-name"></span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="field">
+          <label for="su-age">Age</label>
+          <input type="number" id="su-age" class="inp" placeholder="e.g. 72" min="1" max="120" />
+          <span class="err-txt" id="err-su-age"></span>
+        </div>
+        <div class="field">
+          <label for="su-role">Role</label>
+          <select id="su-role" class="inp">
+            <option value="">Select…</option>
+            <option value="Patient">Patient</option>
+            <option value="Caregiver">Caregiver</option>
+            <option value="Family Member">Family Member</option>
+          </select>
+          <span class="err-txt" id="err-su-role"></span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="su-email">Email</label>
+        <input type="email" id="su-email" class="inp" placeholder="you@example.com" autocomplete="email" />
+        <span class="err-txt" id="err-su-email"></span>
+      </div>
+      <div class="field">
+        <label for="su-pass">Password</label>
+        <input type="password" id="su-pass" class="inp" placeholder="Min 6 characters" autocomplete="new-password" oninput="updateStrength(this.value)" />
+        <div class="strength-bar">
+          <div class="strength-seg" id="str1"></div>
+          <div class="strength-seg" id="str2"></div>
+          <div class="strength-seg" id="str3"></div>
+          <div class="strength-seg" id="str4"></div>
+        </div>
+        <span class="err-txt" id="err-su-pass"></span>
+      </div>
+      <div class="field" style="margin-bottom:4px;">
+        <label for="su-pass2">Confirm Password</label>
+        <input type="password" id="su-pass2" class="inp" placeholder="Re-enter password" autocomplete="new-password" />
+        <span class="err-txt" id="err-su-pass2"></span>
+      </div>
+      <div class="err-txt show" id="err-su-general" style="display:none; margin-bottom:10px;"></div>
+      <button class="btn btn-primary" id="btn-signup" onclick="handleSignup()" style="margin-top:10px;">✅ Create Account</button>
+      <div class="auth-bottom">Already have an account? <span class="auth-switch-btn" onclick="switchAuthTab('login')">Log in →</span></div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+  SCREEN 3: Main App
+══════════════════════════════════════════════════════ -->
+<div id="screen-app" class="hidden">
+  <header class="topbar">
+    <div class="logo" style="gap:8px;">
+      <div class="logo-icon" style="width:30px;height:30px;border-radius:8px;font-size:14px;">🧠</div>
+      <span style="font-size:15px;font-weight:700;color:#fff;">Memory Monitor</span>
+    </div>
+    <div class="topbar-right">
+      <div class="user-pill" onclick="switchAppTab('profile')">
+        <div class="user-pill-av" id="topbar-av"></div>
+        <span class="user-pill-name" id="topbar-name"></span>
+      </div>
+      <button class="btn-signout" onclick="handleSignOut()">Sign out</button>
+    </div>
+  </header>
+
+  <nav class="tab-nav">
+    <button class="tab-btn active" id="apptab-add"     onclick="switchAppTab('add')">✏️ Add Memory</button>
+    <button class="tab-btn"        id="apptab-list"    onclick="switchAppTab('list')">📖 My Memories <span class="tab-badge" id="mem-badge">0</span></button>
+    <button class="tab-btn"        id="apptab-profile" onclick="switchAppTab('profile')">👤 Profile</button>
+  </nav>
+
+  <div class="tab-content">
+
+    <!-- ADD MEMORY -->
+    <div class="tab-pane active" id="apppane-add">
+      <div class="add-wrap">
+        <h2 class="pane-title">Add a Memory</h2>
+        <p class="pane-sub" id="add-pane-greeting">Write what happened today in your own words.</p>
+
+        <div class="glass-card">
+          <div class="field">
+            <label for="mem-input">What did you do? <span style="font-weight:400;color:rgba(200,204,255,0.28);">(required)</span></label>
+            <textarea id="mem-input" class="inp" rows="5"
+              placeholder="Write freely… e.g. 'Had chai with Meera. We sat on the verandah and talked. It was a nice morning.'"></textarea>
+            <span class="err-txt" id="err-mem"></span>
+          </div>
+
+          <div class="attach-row">
+            <label class="attach-btn" for="photo-file-input">📷 Attach Photo</label>
+            <input type="file" id="photo-file-input" accept="image/*" style="display:none;" onchange="handlePhotoFile(this)" />
+            <span class="attach-note">Optional · max 5 MB</span>
+          </div>
+
+          <div class="photo-preview" id="photo-preview">
+            <img id="photo-prev-img" src="" alt="Preview" />
+            <button class="photo-rm" onclick="removePhoto()">✕ Remove</button>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn-primary" id="btn-save-mem" onclick="saveMemory()">💾 Save Memory</button>
+            <button class="btn btn-accent-soft" onclick="openAIModal()">✨ AI Enhance</button>
+          </div>
+
+          <p style="margin-top:14px;font-size:11.5px;color:rgba(200,204,255,0.22);line-height:1.5;">
+            Date &amp; time saved automatically · Data synced to your Firebase account
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- MY MEMORIES -->
+    <div class="tab-pane" id="apppane-list">
+      <div class="list-header">
+        <div>
+          <h2 class="pane-title">My Memories</h2>
+          <p class="pane-sub" id="list-sub-txt">Loading…</p>
+        </div>
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="search-inp" placeholder="Search memories…" oninput="filterAndRender()" />
+        </div>
+      </div>
+
+      <div class="spin-wrap" id="list-loading"><div class="spinner"></div></div>
+      <div class="empty hidden" id="list-empty">
+        <div class="empty-ico">📓</div>
+        <div class="empty-title">No memories yet</div>
+        <div class="empty-sub">Add your first memory — write what you did today, any moment worth keeping.</div>
+        <button class="btn-sm btn-sm-accent" onclick="switchAppTab('add')" style="margin-top:8px;">✏️ Add First Memory</button>
+      </div>
+      <div class="mem-list" id="mem-list"></div>
+    </div>
+
+    <!-- PROFILE -->
+    <div class="tab-pane" id="apppane-profile">
+      <div class="profile-wrap">
+        <h2 class="pane-title">Profile</h2>
+        <p class="pane-sub">Your account details stored securely in Firebase.</p>
+
+        <div class="profile-av-row">
+          <div class="profile-av" id="profile-av"></div>
+          <div>
+            <div class="profile-name-big" id="profile-name-big"></div>
+            <div class="profile-email-txt" id="profile-email-txt"></div>
+          </div>
+        </div>
+
+        <div class="info-card">
+          <div class="info-row"><span class="info-lbl">Full Name</span>     <span class="info-val" id="pv-name"></span></div>
+          <div class="info-row"><span class="info-lbl">Age</span>           <span class="info-val" id="pv-age"></span></div>
+          <div class="info-row"><span class="info-lbl">Role</span>          <span class="info-val" id="pv-role"></span></div>
+          <div class="info-row"><span class="info-lbl">Email</span>         <span class="info-val" id="pv-email"></span></div>
+          <div class="info-row"><span class="info-lbl">Total Memories</span><span class="info-val" id="pv-count"></span></div>
+          <div class="info-row"><span class="info-lbl">Member Since</span>  <span class="info-val" id="pv-since"></span></div>
+          <div class="info-row"><span class="info-lbl">Storage</span>       <span class="info-val" style="color:var(--success);">🔒 Firebase Cloud</span></div>
+        </div>
+
+        <button class="btn btn-danger-soft" onclick="confirmDeleteAll()" style="margin-top:4px;">🗑️ Delete All My Memories</button>
+      </div>
+    </div>
+
+  </div><!-- /tab-content -->
+</div><!-- /screen-app -->
+
+<!-- ── AI Enhance Modal ── -->
+<div id="ai-modal" class="hidden">
+  <div class="modal-backdrop" onclick="closeAIModal()"></div>
+  <div class="modal-box">
+    <div class="modal-title">✨ AI Enhancement (Gemini)</div>
+    <div class="modal-sub">
+      Paste your Google Gemini API key. It's used only to call the API directly — never stored anywhere.
+      Get a free key at <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:#a5b4fc;">aistudio.google.com</a>.
+    </div>
+    <div class="api-row">
+      <input type="password" id="gemini-key" class="inp" placeholder="AIzaSy..." />
+      <button class="btn btn-primary" onclick="runAIEnhance()" style="width:auto;">Go →</button>
+    </div>
+    <div class="modal-status inf" id="ai-modal-status"></div>
+    <button class="btn btn-ghost" onclick="closeAIModal()">Cancel</button>
+  </div>
+</div>
+
+<!-- ── Toast ── -->
+<div id="toast"></div>
+
+<script>
+'use strict';
+
+/* ═══════════════════════════════════════════════════════════════════════
+   FIREBASE CONFIG (hardcoded)
+═══════════════════════════════════════════════════════════════════════ */
+const FIREBASE_CONFIG = {
+  apiKey:            "AIzaSyDsTbPEvLlaW8UAQ7j8H9VRnHE_qt6W_2A",
+  authDomain:        "memory-monitor.firebaseapp.com",
+  projectId:         "memory-monitor",
+  storageBucket:     "memory-monitor.firebasestorage.app",
+  messagingSenderId: "974971825314",
+  appId:             "1:974971825314:web:cf531a1b78c5efc1277bfb",
+  measurementId:     "G-V8RGS8SKVE"
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   STATE
+═══════════════════════════════════════════════════════════════════════ */
+let auth, db;
+let currentUser   = null;
+let userProfile   = null;
+let allMemories   = [];   // local mirror of Firestore data
+let unsubMem      = null; // Firestore real-time listener
+let attachedPhoto = null; // base64 compressed photo
+let pendingAIText = null; // AI text waiting to save
+
+/* ═══════════════════════════════════════════════════════════════════════
+   INIT — auto-start, no setup screen needed
+═══════════════════════════════════════════════════════════════════════ */
+(function init() {
+  initFirebase(FIREBASE_CONFIG);
+})();
+
+
+/* ═══════════════════════════════════════════════════════════════════════
+   FIREBASE INIT
+═══════════════════════════════════════════════════════════════════════ */
+function initFirebase(cfg) {
+  // Avoid re-initialising if already done
+  if (!firebase.apps.length) {
+    firebase.initializeApp(cfg);
+  }
+  auth = firebase.auth();
+  db   = firebase.firestore();
+
+  // ── Critical fix for file:// and Safari ──
+  // WebSockets are blocked on file:// URLs; long polling uses plain HTTPS instead.
+  // This also fixes the "client is offline" error on Safari.
+  try {
+    db.settings({
+      experimentalForceLongPolling: true,  // use HTTP long-poll instead of WS
+      merge: true
+    });
+  } catch(e) { /* settings already applied — safe to ignore */ }
+
+  // Disable offline persistence to avoid stale cache causing "offline" errors
+  // (persistence doesn't work reliably on file:// anyway)
+  firebase.firestore().disableNetwork().then(() => {
+    firebase.firestore().enableNetwork();
+  }).catch(() => {});
+
+  auth.onAuthStateChanged(user => {
+    currentUser = user;
+    if (user) {
+      loadProfileAndShowApp(user);
+    } else {
+      if (unsubMem) { unsubMem(); unsubMem = null; }
+      show('screen-auth');
+    }
+  });
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════
+   AUTH TAB SWITCH
+═══════════════════════════════════════════════════════════════════════ */
+function switchAuthTab(t) {
+  ['login','signup'].forEach(id => {
+    document.getElementById('auth-tab-' + id).classList.toggle('active', id === t);
+    document.getElementById('auth-pane-' + id).classList.toggle('active', id === t);
+  });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SIGNUP
+═══════════════════════════════════════════════════════════════════════ */
+async function handleSignup() {
+  clearErrors(['err-su-name','err-su-age','err-su-role','err-su-email','err-su-pass','err-su-pass2','err-su-general']);
+
+  const name  = v('su-name').trim();
+  const age   = parseInt(v('su-age'), 10);
+  const role  = v('su-role');
+  const email = v('su-email').trim();
+  const pass  = v('su-pass');
+  const pass2 = v('su-pass2');
+
+  let ok = true;
+  if (!name)                          { showErr('err-su-name',  'Enter your full name.');          ok = false; }
+  if (!age || age < 1 || age > 120)   { showErr('err-su-age',   'Enter a valid age (1–120).');     ok = false; }
+  if (!role)                          { showErr('err-su-role',   'Select your role.');              ok = false; }
+  if (!email || !email.includes('@')) { showErr('err-su-email',  'Enter a valid email.');           ok = false; }
+  if (pass.length < 6)                { showErr('err-su-pass',   'Password must be at least 6 characters.'); ok = false; }
+  if (pass !== pass2)                 { showErr('err-su-pass2',  'Passwords do not match.');        ok = false; }
+  if (!ok) return;
+
+  const btn = document.getElementById('btn-signup');
+  setLoading(btn, true, 'Step 1/2: Creating account…');
+
+  // ── Step 1: Create Firebase Auth account ──
+  let cred;
+  try {
+    cred = await auth.createUserWithEmailAndPassword(email, pass);
+  } catch (e) {
+    console.error('[Signup Auth error]', e);
+    showErr('err-su-general', mapAuthError(e.code, e.message), true);
+    setLoading(btn, false, '✅ Create Account');
+    return;
+  }
+
+  // ── Step 2: Save profile to Firestore ──
+  setLoading(btn, true, 'Step 2/2: Saving profile…');
+  const uid   = cred.user.uid;
+  const since = new Date().toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' });
+  try {
+    await db.collection('users').doc(uid).set({
+      name, age, role, email,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+      since
+    });
+    // onAuthStateChanged will now fire and open the app
+  } catch (e) {
+    console.error('[Signup Firestore error]', e);
+    // Auth account was created — sign them out cleanly and show what failed
+    await auth.signOut();
+    showErr('err-su-general',
+      'Account was created but profile could not be saved. ' +
+      'Make sure you have created a Firestore Database in Firebase Console (Build → Firestore Database → Create database → Test mode). ' +
+      'Firebase error: ' + e.message,
+      true
+    );
+  } finally {
+    setLoading(btn, false, '✅ Create Account');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   LOGIN
+═══════════════════════════════════════════════════════════════════════ */
+async function handleLogin() {
+  clearErrors(['err-login-email','err-login-pass','err-login-general']);
+
+  const email = v('login-email').trim();
+  const pass  = v('login-pass');
+
+  let ok = true;
+  if (!email) { showErr('err-login-email', 'Enter your email.'); ok = false; }
+  if (!pass)  { showErr('err-login-pass',  'Enter your password.'); ok = false; }
+  if (!ok) return;
+
+  const btn = document.getElementById('btn-login');
+  setLoading(btn, true, 'Logging in…');
+
+  try {
+    await auth.signInWithEmailAndPassword(email, pass);
+    // onAuthStateChanged fires → loadProfileAndShowApp
+  } catch (e) {
+    console.error('[Login error]', e);
+    showErr('err-login-general', mapAuthError(e.code, e.message), true);
+  } finally {
+    setLoading(btn, false, '🔐 Log In');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   FORGOT PASSWORD
+═══════════════════════════════════════════════════════════════════════ */
+async function handleForgotPassword() {
+  const email = v('login-email').trim();
+  if (!email) { showErr('err-login-email', 'Enter your email first, then click Forgot password.'); return; }
+  try {
+    await auth.sendPasswordResetEmail(email);
+    toast('✓ Password reset email sent. Check your inbox.', 'ok');
+  } catch (e) {
+    toast('Error: ' + mapAuthError(e.code), 'err');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   LOAD PROFILE → SHOW APP
+═══════════════════════════════════════════════════════════════════════ */
+async function loadProfileAndShowApp(user) {
+  try {
+    const doc = await db.collection('users').doc(user.uid).get();
+    if (!doc.exists) {
+      // Edge case: user exists in Auth but not Firestore
+      await auth.signOut();
+      toast('Profile not found. Please sign up again.', 'err');
+      return;
+    }
+    userProfile = doc.data();
+    populateApp(user, userProfile);
+    subscribeToMemories(user.uid);
+    show('screen-app');
+  } catch (e) {
+    toast('Failed to load profile: ' + e.message, 'err');
+  }
+}
+
+function populateApp(user, p) {
+  const initials = p.name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+  const firstName = p.name.split(' ')[0];
+
+  // Topbar
+  el('topbar-av').textContent   = initials;
+  el('topbar-name').textContent = firstName;
+
+  // Add pane
+  el('add-pane-greeting').textContent = `Hello, ${firstName}! What happened today?`;
+
+  // Profile pane
+  el('profile-av').textContent       = initials;
+  el('profile-name-big').textContent = p.name;
+  el('profile-email-txt').textContent= user.email;
+  el('pv-name').textContent  = p.name;
+  el('pv-age').textContent   = p.age + ' years';
+  el('pv-role').textContent  = p.role;
+  el('pv-email').textContent = user.email;
+  el('pv-since').textContent = p.since || '—';
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SIGN OUT
+═══════════════════════════════════════════════════════════════════════ */
+async function handleSignOut() {
+  if (unsubMem) { unsubMem(); unsubMem = null; }
+  await auth.signOut();
+  allMemories = [];
+  attachedPhoto = null;
+  pendingAIText = null;
+  el('mem-input').value = '';
+  removePhoto();
+  switchAppTab('add');
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   FIRESTORE — REAL-TIME MEMORY LISTENER
+═══════════════════════════════════════════════════════════════════════ */
+function subscribeToMemories(uid) {
+  if (unsubMem) unsubMem();
+  el('list-loading').classList.remove('hidden');
+
+  unsubMem = db
+    .collection('users').doc(uid)
+    .collection('memories')
+    .orderBy('createdAt', 'desc')
+    .onSnapshot(snapshot => {
+      allMemories = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      el('list-loading').classList.add('hidden');
+      updateBadge();
+      filterAndRender();
+      el('pv-count').textContent = allMemories.length + ' memor' + (allMemories.length === 1 ? 'y' : 'ies');
+    }, err => {
+      el('list-loading').classList.add('hidden');
+      toast('Firestore error: ' + err.message, 'err');
+    });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SAVE MEMORY
+═══════════════════════════════════════════════════════════════════════ */
+async function saveMemory(aiTextOverride) {
+  const text = el('mem-input').value.trim();
+  const errEl = el('err-mem');
+  errEl.classList.remove('show');
+
+  if (!text) { errEl.classList.add('show'); errEl.textContent = 'Please write something before saving.'; return; }
+
+  // ── Capture state BEFORE clearing the form ──
+  const photoSnap = attachedPhoto;
+  const aiText    = aiTextOverride || null;
+  const now       = new Date();
+  const dateLabel = now.toLocaleString('en-IN', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: true
+  });
+
+  // ── Optimistic: clear form & switch tab IMMEDIATELY ──
+  el('mem-input').value = '';
+  removePhoto();
+  pendingAIText = null;
+  el('err-mem').classList.remove('show');
+  switchAppTab('list');
+  toast('⏳ Saving…', 'ok');
+
+  // ── Write to Firestore in the background ──
+  try {
+    await db
+      .collection('users').doc(currentUser.uid)
+      .collection('memories')
+      .add({
+        text,
+        aiText,
+        photo: photoSnap || null,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        dateLabel,
+      });
+    toast('✓ Memory saved!', 'ok');
+  } catch (e) {
+    // Save failed — restore what we can
+    toast('❌ Save failed: ' + e.message, 'err');
+    // Restore the text so user doesn't lose it
+    el('mem-input').value = text;
+    switchAppTab('add');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   DELETE MEMORY
+═══════════════════════════════════════════════════════════════════════ */
+async function deleteMemory(id) {
+  if (!confirm('Delete this memory? This cannot be undone.')) return;
+  try {
+    await db
+      .collection('users').doc(currentUser.uid)
+      .collection('memories').doc(id)
+      .delete();
+    toast('Memory deleted.', 'ok');
+  } catch (e) {
+    toast('Error: ' + e.message, 'err');
+  }
+}
+
+async function confirmDeleteAll() {
+  if (!confirm('This will permanently delete ALL your memories. Your account stays. Are you sure?')) return;
+  if (!confirm('Last chance — delete ALL memories?')) return;
+  try {
+    const snap = await db.collection('users').doc(currentUser.uid).collection('memories').get();
+    const batch = db.batch();
+    snap.docs.forEach(d => batch.delete(d.ref));
+    await batch.commit();
+    toast('All memories deleted.', 'ok');
+  } catch (e) {
+    toast('Error: ' + e.message, 'err');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   RENDER MEMORIES
+═══════════════════════════════════════════════════════════════════════ */
+function filterAndRender() {
+  const q = (el('search-inp').value || '').toLowerCase();
+  const filtered = allMemories.filter(m =>
+    m.text.toLowerCase().includes(q) ||
+    (m.aiText && m.aiText.toLowerCase().includes(q))
+  );
+
+  const total = allMemories.length;
+  el('list-sub-txt').textContent = total === 0
+    ? 'No memories saved yet.'
+    : `${total} memor${total === 1 ? 'y' : 'ies'} saved to your account.`;
+
+  const listEl  = el('mem-list');
+  const emptyEl = el('list-empty');
+  listEl.innerHTML = '';
+
+  if (filtered.length === 0) { emptyEl.classList.remove('hidden'); return; }
+  emptyEl.classList.add('hidden');
+
+  filtered.forEach(m => {
+    const card = document.createElement('article');
+    card.className = 'mem-card';
+
+    const photoHTML = m.photo
+      ? `<img src="${m.photo}" alt="Memory photo" class="mem-photo" loading="lazy" />`
+      : '';
+
+    const aiHTML = m.aiText
+      ? `<div class="mem-ai">
+           <div class="mem-ai-label">✨ AI Enhanced</div>
+           <div class="mem-ai-text">${escHTML(m.aiText)}</div>
+         </div>`
+      : '';
+
+    card.innerHTML = `
+      <div class="mem-top">
+        <span class="mem-dt">📅 ${m.dateLabel || '—'}</span>
+        <button class="mem-del" title="Delete" onclick="deleteMemory('${m.id}')">🗑</button>
+      </div>
+      <div class="mem-text">${escHTML(m.text)}</div>
+      ${photoHTML}
+      ${aiHTML}
+    `;
+    listEl.appendChild(card);
+  });
+}
+
+function updateBadge() {
+  el('mem-badge').textContent = allMemories.length;
+  el('pv-count').textContent  = allMemories.length + ' memor' + (allMemories.length === 1 ? 'y' : 'ies');
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   PHOTO HANDLING
+═══════════════════════════════════════════════════════════════════════ */
+function handlePhotoFile(input) {
+  const file = input.files[0];
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { toast('Photo too large (max 5 MB).', 'err'); input.value = ''; return; }
+
+  compressPhoto(file, (dataURL) => {
+    attachedPhoto = dataURL;
+    el('photo-prev-img').src = dataURL;
+    el('photo-preview').classList.add('show');
+  });
+}
+
+function compressPhoto(file, cb) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img = new Image();
+    img.onload = () => {
+      // Max 400px, quality 0.5 — keeps base64 well under 200KB for Firestore
+      const MAX = 400;
+      let w = img.width, h = img.height;
+      if (w > MAX || h > MAX) {
+        if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
+        else       { w = Math.round(w * MAX / h); h = MAX; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      const dataURL = canvas.toDataURL('image/jpeg', 0.5);
+      // Guard: if still > 700KB base64, Firestore will be slow — drop it
+      if (dataURL.length > 700 * 1024) {
+        toast('Photo too large even after compression. Try a smaller image.', 'err');
+        return;
+      }
+      cb(dataURL);
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function removePhoto() {
+  attachedPhoto = null;
+  el('photo-file-input').value = '';
+  el('photo-prev-img').src = '';
+  el('photo-preview').classList.remove('show');
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   AI ENHANCE MODAL
+═══════════════════════════════════════════════════════════════════════ */
+function openAIModal() {
+  const text = el('mem-input').value.trim();
+  if (!text) { el('err-mem').classList.add('show'); el('err-mem').textContent = 'Write your memory first.'; return; }
+  el('err-mem').classList.remove('show');
+  el('gemini-key').value = '';
+  el('ai-modal-status').textContent = '';
+  el('ai-modal-status').className = 'modal-status inf';
+  el('ai-modal').classList.remove('hidden');
+}
+
+function closeAIModal() { el('ai-modal').classList.add('hidden'); }
+
+async function runAIEnhance() {
+  const key    = el('gemini-key').value.trim();
+  const text   = el('mem-input').value.trim();
+  const status = el('ai-modal-status');
+
+  if (!key) { status.textContent = 'Paste your Gemini API key first.'; status.className = 'modal-status err'; return; }
+
+  status.textContent = '⏳ Contacting Gemini API…';
+  status.className   = 'modal-status inf';
+
+  const prompt = `You are a compassionate memory-writing assistant for a person with a memory-related illness. Below is a rough note they wrote. Rewrite it in first person with warm, natural, detailed language — making it beautiful while keeping every fact they mentioned. Do not invent any new facts.\n\nRaw note: "${text}"\n\nEnhanced memory:`;
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${key}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.7, maxOutputTokens: 600 } })
+      }
+    );
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      status.textContent = '✕ ' + (err?.error?.message || `API error (${res.status})`);
+      status.className   = 'modal-status err';
+      return;
+    }
+
+    const data     = await res.json();
+    const enhanced = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+
+    if (!enhanced) { status.textContent = '✕ No response. Try again.'; status.className = 'modal-status err'; return; }
+
+    status.textContent = '✓ Enhanced! Saving…';
+    status.className   = 'modal-status ok';
+
+    setTimeout(() => { closeAIModal(); saveMemory(enhanced); }, 700);
+  } catch (e) {
+    status.textContent = '✕ Network error: ' + e.message;
+    status.className   = 'modal-status err';
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   PASSWORD STRENGTH
+═══════════════════════════════════════════════════════════════════════ */
+function updateStrength(pass) {
+  let score = 0;
+  if (pass.length >= 6)  score++;
+  if (pass.length >= 10) score++;
+  if (/[A-Z]/.test(pass) && /[a-z]/.test(pass)) score++;
+  if (/\d/.test(pass) || /[^A-Za-z0-9]/.test(pass)) score++;
+
+  const colors = ['#f87171','#fbbf24','#34d399','#6366f1'];
+  [1,2,3,4].forEach((n,i) => {
+    el('str'+n).style.background = i < score ? colors[score-1] : 'rgba(255,255,255,0.08)';
+  });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   AUTH ERROR MAP
+═══════════════════════════════════════════════════════════════════════ */
+function mapAuthError(code, rawMsg) {
+  const map = {
+    'auth/email-already-in-use':   'This email is already registered. Try logging in.',
+    'auth/invalid-email':           'Enter a valid email address.',
+    'auth/weak-password':           'Password is too weak. Use at least 6 characters.',
+    'auth/user-not-found':          'No account found with this email.',
+    'auth/wrong-password':          'Incorrect password.',
+    'auth/invalid-credential':      'Email or password is incorrect.',
+    'auth/too-many-requests':       'Too many attempts. Please wait a moment and try again.',
+    'auth/network-request-failed':  'Network error. Check your internet connection.',
+    'auth/user-disabled':           'This account has been disabled.',
+    'auth/operation-not-allowed':   'Email/Password sign-in is not enabled. Go to Firebase Console → Authentication → Sign-in method → Enable Email/Password.',
+    'auth/internal-error':          'Firebase internal error. Check the browser console (F12) for details.',
+    'auth/configuration-not-found': 'Firebase Authentication is not configured. Enable Email/Password in Firebase Console → Authentication.',
+  };
+  if (map[code]) return map[code];
+  // Always show the real error — never hide it
+  return (rawMsg ? rawMsg : (code ? 'Error: ' + code : 'Unknown error. Check browser console (F12) for details.'));
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════
+   APP TAB SWITCH
+═══════════════════════════════════════════════════════════════════════ */
+function switchAppTab(t) {
+  ['add','list','profile'].forEach(id => {
+    el('apptab-' + id).classList.toggle('active', id === t);
+    el('apppane-' + id).classList.toggle('active', id === t);
+  });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   UI HELPERS
+═══════════════════════════════════════════════════════════════════════ */
+const SCREENS = ['screen-auth','screen-app'];
+function show(id) { SCREENS.forEach(s => { el(s).classList.toggle('hidden', s !== id); }); }
+
+function el(id)   { return document.getElementById(id); }
+function v(id)    { return el(id).value; }
+
+function showErr(id, msg, isBlock) {
+  const e = el(id);
+  e.textContent = msg;
+  if (isBlock) { e.style.display = 'block'; } else { e.classList.add('show'); }
+}
+
+function clearErrors(ids) {
+  ids.forEach(id => {
+    const e = el(id);
+    e.classList.remove('show');
+    e.style.display = '';
+    e.textContent = '';
+  });
+}
+
+function setLoading(btn, loading, text) {
+  btn.disabled = loading;
+  btn.textContent = text;
+}
+
+function escHTML(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+let toastTimer;
+function toast(msg, type) {
+  const t = el('toast');
+  t.textContent = msg;
+  t.className = 'show ' + (type || 'ok');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.remove('show'); }, 3000);
+}
+</script>
+</body>
+</html>

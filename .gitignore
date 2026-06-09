@@ -1,0 +1,8 @@
+# Memory Monitor — Dependencies
+node_modules/
+.firebase/
+firebase-debug.log
+.env
+.env.local
+.DS_Store
+*.log
